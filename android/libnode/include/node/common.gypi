@@ -143,7 +143,7 @@
           }],
           ['OS == "android"', {
             'cflags': [ '-fPIC' ],
-            'ldflags': [ '-fPIC' ]
+            'ldflags': [ '-fPIC', '-Wl,-z,max-page-size=16384' ]
           }],
         ],
         'msvs_settings': {
@@ -231,7 +231,7 @@
           },],
           ['OS == "android"', {
             'cflags': [ '-fPIC' ],
-            'ldflags': [ '-fPIC' ]
+            'ldflags': [ '-fPIC', '-Wl,-z,max-page-size=16384' ]
           }],
         ],
         'msvs_settings': {
@@ -401,7 +401,7 @@
         'cflags': [ '-Wall', '-Wextra', '-Wno-unused-parameter', '-Wno-enum-constexpr-conversion' ],
         'cflags_cc': [ '-fno-rtti', '-fno-exceptions', '-std=gnu++17' ],
         'defines': [ '__STDC_FORMAT_MACROS' ],
-        'ldflags': [ '-rdynamic' ],
+        'ldflags': [ '-rdynamic', '-Wl,-z,max-page-size=16384' ],
         'target_conditions': [
           # The 1990s toolchain on SmartOS can't handle thin archives.
           ['_type=="static_library" and OS=="solaris"', {
