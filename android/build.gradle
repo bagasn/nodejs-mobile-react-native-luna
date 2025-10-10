@@ -91,6 +91,7 @@ android {
     aaptOptions {
         noCompress += ['__playground']
         noCompress += ['_hash_']
+        noCompress += ['_esm2015']
     }
 }
 
@@ -110,6 +111,7 @@ task CopyNodeProjectAssetsFolder (type:Sync) {
     exclude '**/.*' // files and dirs starting with .
     exclude '**/test/*' // files and dirs starting with "test"
     exclude '**/tests/*' // files and dirs starting with "test"
+    exclude '**/_esm2015/LICENSE.txt' // files and dirs starting with "test"
     exclude '**/*.gz' // gzip files will cause errors on aapt when merging assets.
 }
 
@@ -133,6 +135,7 @@ task GenerateNodeProjectAssetsLists {
         assets_tree.exclude('**/.*') // Exclude files and dirs starting with .
         assets_tree.exclude('**/test/*') // Exclude files and dirs starting with "test"
         assets_tree.exclude('**/tests/*') // Exclude files and dirs starting with "test"
+        assets_tree.exclude('**/_esm2015/LICENSE.txt') // Exclude files and dirs starting with "test"
         assets_tree.exclude('**/*~') // Exclude temporary files.
         assets_tree.visit { assetFile ->
             if (assetFile.isDirectory()) {
