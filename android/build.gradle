@@ -72,6 +72,9 @@ android {
         ndk {
             abiFilters = project(":app").android.defaultConfig.ndk.abiFilters ?: ["armeabi-v7a", "x86_64", "arm64-v8a"]
         }
+        aaptOptions {
+            ignoreAssetsPattern '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
+        }
     }
 
     externalNativeBuild {
@@ -113,6 +116,7 @@ task CopyNodeProjectAssetsFolder (type:Sync) {
     exclude '**/tests/*' // files and dirs starting with "test"
     exclude '**/_esm2015/LICENSE.txt' // files and dirs starting with "test"
     exclude '**/*.gz' // gzip files will cause errors on aapt when merging assets.
+    exclude '**/*.md' // gzip files will cause errors on aapt when merging assets.
 }
 
 task GenerateNodeProjectAssetsLists {
@@ -137,6 +141,7 @@ task GenerateNodeProjectAssetsLists {
         assets_tree.exclude('**/tests/*') // Exclude files and dirs starting with "test"
         assets_tree.exclude('**/_esm2015/LICENSE.txt') // Exclude files and dirs starting with "test"
         assets_tree.exclude('**/*~') // Exclude temporary files.
+        assets_tree.exclude('**/*.md') // Exclude temporary files.
         assets_tree.visit { assetFile ->
             if (assetFile.isDirectory()) {
                 dir_list_arr.add("${assetFile.relativePath}\n");
