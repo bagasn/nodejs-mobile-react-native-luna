@@ -69,6 +69,89 @@ function patchPackageJSONNodeGypBuild(packageJSONPath) {
   fs.writeFileSync(packageJSONPath, packageJSONWriteData);
 }
 
+/**
+ * Since npm 10+, npm removed the `node-gyp` config option and unconditionally
+ * overwrites `npm_config_node_gyp` with its own bundled node-gyp when running
+ * lifecycle scripts. Ensure scripts invoking `node-pre-gyp` or `node-gyp`
+ * restore `npm_config_node_gyp` from `NODEJS_MOBILE_GYP`.
+ */
+function patchPackageJSON_nodeGypEnv(packageJSONPath) {
+  const packageJSONReadData = fs.readFileSync(packageJSONPath);
+  let packageJSON;
+  try {
+    packageJSON = JSON.parse(packageJSONReadData);
+  } catch (err) {
+    return;
+  }
+  if (!packageJSON) return;
+
+  let modified = false;
+  const envPrefix =
+    'export npm_config_node_gyp="${NODEJS_MOBILE_GYP:-$npm_config_node_gyp}"; ';
+  const gypCmdRegex = /(^|[^\w-])(node-pre-gyp|node-gyp(?!-build))(?=$|[^\w-])/;
+  const lifecycleKeys = ['preinstall', 'install', 'postinstall', 'rebuild'];
+
+  if (packageJSON.scripts) {
+    for (const key of lifecycleKeys) {
+      const script = packageJSON.scripts[key];
+      if (
+        typeof script === 'string' &&
+        !script.includes('NODEJS_MOBILE_GYP') &&
+        gypCmdRegex.test(script)
+      ) {
+        packageJSON.scripts[key] = envPrefix + script;
+        modified = true;
+      }
+    }
+  }
+
+  const pkgDir = path.dirname(packageJSONPath);
+  const hasBindingGyp = fs.existsSync(path.join(pkgDir, 'binding.gyp'));
+  const hasInstallOrPreinstall =
+    packageJSON.scripts &&
+    (packageJSON.scripts.install || packageJSON.scripts.preinstall);
+  if (hasBindingGyp && packageJSON.gypfile !== false && !hasInstallOrPreinstall) {
+    packageJSON.scripts = packageJSON.scripts || {};
+    packageJSON.scripts.install = envPrefix + 'node-gyp rebuild';
+    modified = true;
+  }
+
+  if (modified) {
+    const packageJSONWriteData = JSON.stringify(packageJSON, null, 2);
+    fs.writeFileSync(packageJSONPath, packageJSONWriteData);
+  }
+}
+
+/**
+ * Belt-and-suspenders patch for `node-pre-gyp` and `@mapbox/node-pre-gyp`:
+ * prefer `process.env.NODEJS_MOBILE_GYP` over `process.env.npm_config_node_gyp`
+ * so even programmatic invocations use `nodejs-mobile-gyp`.
+ */
+function patchNodePreGypCompileJS(filePath) {
+  const suffix = path.join('node-pre-gyp', 'lib', 'util', 'compile.js');
+  if (!filePath.endsWith(suffix)) return;
+
+  const content = fs.readFileSync(filePath, 'utf8');
+  if (content.includes('NODEJS_MOBILE_GYP')) return;
+
+  const target = 'if (process.env.npm_config_node_gyp)';
+  if (!content.includes(target)) return;
+
+  const replacement = [
+    'if (process.env.NODEJS_MOBILE_GYP) {',
+    '      try {',
+    '          node_gyp_bin = process.env.NODEJS_MOBILE_GYP;',
+    '          if (fs.existsSync(node_gyp_bin)) {',
+    '              return node_gyp_bin;',
+    '          }',
+    '      } catch (err) { }',
+    '    }',
+    '    ' + target,
+  ].join('\n');
+
+  fs.writeFileSync(filePath, content.replace(target, replacement));
+}
+
 // Visits every package.json to apply patches.
 function visitPackageJSON(folderPath) {
   let files = fs.readdirSync(folderPath);
@@ -82,6 +165,18 @@ function visitPackageJSON(folderPath) {
         try {
           patchPackageJSON_preNodeGyp_modulePath(filePath);
           patchPackageJSONNodeGypBuild(filePath);
+          patchPackageJSON_nodeGypEnv(filePath);
+        } catch (e) {
+          console.warn(
+            'Failed to patch the file : "' +
+              filePath +
+              '". The following error was thrown: ' +
+              JSON.stringify(e),
+          );
+        }
+      } else if (name === 'compile.js') {
+        try {
+          patchNodePreGypCompileJS(filePath);
         } catch (e) {
           console.warn(
             'Failed to patch the file : "' +

@@ -210,20 +210,16 @@ if ("1".equals(shouldRebuildNativeModules)) {
         // helper scripts that are created when the plugin is installed to run npm and node with the PATH members that
         // were available during the plugin's install.
         try {
-            def commandResult = exec {
-                commandLine 'command', '-v', 'npm'
-                ignoreExitValue = true
-            }
-            if ( commandResult.getExitValue() != 0 ) {
+            def npmCheckProc = new ProcessBuilder(['/bin/sh', '-c', 'command -v npm']).start()
+            npmCheckProc.waitFor()
+            if ( npmCheckProc.exitValue() != 0 ) {
                 // If npm is not found by command, use the helper script.
                 logger.warn("Couldn't find npm in the PATH for building native modules. Will try to use a helper script.");
                 npmCommandName = '../build-native-modules-MacOS-helper-script-npm.sh';
             }
-            commandResult = exec {
-                commandLine 'command', '-v', 'node'
-                ignoreExitValue = true
-            }
-            if ( commandResult.getExitValue() != 0 ) {
+            def nodeCheckProc = new ProcessBuilder(['/bin/sh', '-c', 'command -v node']).start()
+            nodeCheckProc.waitFor()
+            if ( nodeCheckProc.exitValue() != 0 ) {
                 // If node is not found by command, use the helper script.
                 logger.warn("Couldn't find node in the PATH for building native modules. Will try to use a helper script.");
                 nodeCommandName = '../build-native-modules-MacOS-helper-script-node.sh';
@@ -310,16 +306,20 @@ if ("1".equals(shouldRebuildNativeModules)) {
                 break
         }
 
+        String ndk_bundle_path = android.ndkDirectory
         String temp_host_tag
         if (OperatingSystem.current().isMacOsX()) {
-            temp_host_tag = 'darwin-x86_64'
+            if (file("${ndk_bundle_path}/toolchains/llvm/prebuilt/darwin-arm64").exists()) {
+                temp_host_tag = 'darwin-arm64'
+            } else {
+                temp_host_tag = 'darwin-x86_64'
+            }
         } else if (OperatingSystem.current().isLinux()) {
             temp_host_tag = 'linux-x86_64'
         } else {
             throw new GradleException("Unsupported operating system for nodejs-mobile native builds: ${OperatingSystem.current().getName()}")
         }
 
-        String ndk_bundle_path = android.ndkDirectory
         String toolchain_path = "${ndk_bundle_path}/toolchains/llvm/prebuilt/${temp_host_tag}"
         String npm_toolchain_ar = "${toolchain_path}/bin/llvm-ar"
         String npm_toolchain_cc = "${toolchain_path}/bin/${temp_compiler_prefix}-clang"
@@ -370,9 +370,18 @@ if ("1".equals(shouldRebuildNativeModules)) {
                         into "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/"
                     }
                 }
-                exec {
-                    workingDir "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/nodejs-project/"
-                    commandLine nodeCommandName, "${project.projectDir}/../scripts/patch-package.js", "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/nodejs-project/node_modules/"
+                def patchCmd = [
+                    nodeCommandName.toString(),
+                    "${project.projectDir}/../scripts/patch-package.js".toString(),
+                    "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/nodejs-project/node_modules/".toString()
+                ]
+                def patchProc = new ProcessBuilder(patchCmd)
+                    .directory(new File("${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/nodejs-project/".toString()))
+                    .inheritIO()
+                    .start()
+                patchProc.waitFor()
+                if (patchProc.exitValue() != 0) {
+                    throw new GradleException("patch-package.js failed with exit code ${patchProc.exitValue()}")
                 }
                 new File("${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/copy.timestamp").text = "${new Date().format('yyyy-MM-dd HH:mm:ss')}"
             }
@@ -407,9 +416,17 @@ if ("1".equals(shouldRebuildNativeModules)) {
                         from "${dotNode.getAbsoluteFile()}"
                         into "${moduleRoot}/build/Release/"
                     }
-                    exec {
-                        workingDir moduleRoot
-                        commandLine 'sed', '-i.bak', 's/"install"/"dontinstall"/g; s/"rebuild"/"dontrebuild"/g; s/"gypfile"/"dontgypfile"/g', 'package.json'
+                    def sedProc = new ProcessBuilder([
+                        'sed', '-i.bak',
+                        's/"install"/"dontinstall"/g; s/"rebuild"/"dontrebuild"/g; s/"gypfile"/"dontgypfile"/g',
+                        'package.json'
+                    ] as List<String>)
+                        .directory(moduleRoot)
+                        .inheritIO()
+                        .start()
+                    sedProc.waitFor()
+                    if (sedProc.exitValue() != 0) {
+                        throw new GradleException("sed failed with exit code ${sedProc.exitValue()} in ${moduleRoot}")
                     }
                     delete "${moduleRoot}/binding.gyp"
                     delete "${moduleRoot}/prebuilds"
@@ -420,17 +437,6 @@ if ("1".equals(shouldRebuildNativeModules)) {
         task "BuildNpmModules${abi_name}" (type:Exec) {
             dependsOn "DetectCorrectPrebuilds${abi_name}"
             description = "Building native modules for ${abi_name}."
-            def nodeVersionStdout = new ByteArrayOutputStream()
-            def nodeVersionResult = exec {
-                commandLine 'node', '-p', 'process.versions.node.split(".")[0]'
-                standardOutput = nodeVersionStdout
-            }
-            if (nodeVersionResult.exitValue != 0) {
-                throw new GradleException("Failed to get node version: ${nodeVersionResult.errorOutput}")
-            }
-            if (nodeVersionStdout.toString().trim() != "${_nodeVersionRequired}") {
-                throw new GradleException("nodejs-mobile-react-native requires Node.js version ${_nodeVersionRequired}, but found ${nodeVersionStdout.toString().trim()}")
-            }
             inputs.file "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/copy.timestamp"
             outputs.dir "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/nodejs-project/"
             workingDir "${rootProject.buildDir}/nodejs-native-assets-temp-build/nodejs-native-assets-${abi_name}/nodejs-project/"
@@ -440,6 +446,43 @@ if ("1".equals(shouldRebuildNativeModules)) {
                 npm_gyp_path_to_use = "${project.projectDir}/../../nodejs-mobile-gyp/bin/node-gyp.js";
             } else {
                 npm_gyp_path_to_use = "${project.projectDir}/../node_modules/nodejs-mobile-gyp/bin/node-gyp.js";
+            }
+
+            // Moved node version check into doFirst for Gradle 8/9 compatibility
+            doFirst {
+                if (!file(npm_gyp_path_to_use).exists()) {
+                    throw new GradleException("Could not find nodejs-mobile-gyp at: ${npm_gyp_path_to_use}")
+                }
+                def nodeVersionProc = new ProcessBuilder([
+                    nodeCommandName.toString(), '-p', 'process.versions.node.split(".")[0]'
+                ] as List<String>)
+                    .directory(workingDir)
+                    .redirectErrorStream(true)
+                    .start()
+                def nodeVersionOut = nodeVersionProc.inputStream.text.trim()
+                nodeVersionProc.waitFor()
+                if (nodeVersionProc.exitValue() != 0) {
+                    throw new GradleException("Failed to get node version: ${nodeVersionOut}")
+                }
+                if (nodeVersionOut != "${_nodeVersionRequired}") {
+                    throw new GradleException("nodejs-mobile-react-native requires Node.js version ${_nodeVersionRequired}, but found ${nodeVersionOut}")
+                }
+            }
+
+            String python_bin = System.getenv('npm_config_python') ?: System.getenv('PYTHON')
+            if (!python_bin && OperatingSystem.current().isMacOsX()) {
+                try {
+                    def pyProc = new ProcessBuilder(['/bin/sh', '-c', 'command -v python3']).start()
+                    def pyOut = pyProc.inputStream.text.trim()
+                    pyProc.waitFor()
+                    if (pyProc.exitValue() == 0 && pyOut) {
+                        python_bin = pyOut
+                    }
+                } catch (Exception ignored) {}
+            }
+            if (python_bin) {
+                environment ('npm_config_python', python_bin)
+                environment ('PYTHON', python_bin)
             }
 
             environment ('npm_config_node_engine', 'v8' )

@@ -97,8 +97,8 @@ function installFiles(done) {
       helperMacOSBuildScriptPath,
       `#!/bin/bash
       # Helper script for Gradle to call npm on macOS in case it is not found
-      export PATH=$PATH:${process.env.PATH}
-      npm $@
+      export PATH="${process.env.PATH}:$PATH"
+      npm "$@"
     `,
       {mode: 0o755},
     );
@@ -110,8 +110,8 @@ function installFiles(done) {
       helperMacOSBuildScriptPath,
       `#!/bin/bash
       # Helper script for Gradle to call node on macOS in case it is not found
-      export PATH=$PATH:${process.env.PATH}
-      node $@
+      export PATH="${process.env.PATH}:$PATH"
+      node "$@"
     `,
       {mode: 0o755},
     );
